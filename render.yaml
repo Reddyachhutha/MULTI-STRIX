@@ -1,0 +1,42 @@
+services:
+  # 1. Redis Cache Instance (Internal only)
+  - type: redis
+    name: multi-strixai-redis
+    plan: free
+    ipAllowList: [] # Restrict access to internal network only for security
+
+  # 2. Backend Web Service (Express API + BullMQ Worker)
+  - type: web
+    name: multi-strixai-backend
+    env: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: PORT
+        value: 5000
+      - key: REDIS_URL
+        fromService:
+          name: multi-strixai-redis
+          type: redis
+          property: connectionString
+      - key: OPENAI_API_KEY
+        value: mock
+      - key: GEMINI_API_KEY
+        sync: false # Set manually in Render dashboard to keep it secure
+
+  # 3. Frontend Static Site (React/Vite App)
+  - type: web
+    name: multi-strixai-frontend
+    env: static
+    plan: free
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    publishDir: dist
+    envVars:
+      - key: VITE_API_URL
+        fromService:
+          name: multi-strixai-backend
+          type: web
+          property: url

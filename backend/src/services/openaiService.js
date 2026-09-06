@@ -11,7 +11,7 @@ if (!IS_MOCK_MODE) {
       apiKey: GEMINI_API_KEY,
       baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/'
     });
-    textModel = 'gemini-1.5-flash';
+    textModel = 'gemini-2.0-flash';
   } else {
     console.log('[OpenAI Service] Configuring client for standard OpenAI API...');
     openaiClient = new OpenAI({ apiKey: OPENAI_API_KEY });
@@ -94,69 +94,73 @@ You MUST return a JSON object with EXACTLY the following structure, containing n
 }`;
 
 /**
- * Generate Campaign copy text.
+ * Keyless AI / Dynamic Fallback Generator
  */
-export async function generateCampaignText(prompt, tone = 'Professional') {
+async function generateFallbackText(prompt, tone) {
   const systemPrompt = SYSTEM_PROMPT_TEMPLATE(tone);
+  try {
+    console.log('[OpenAI Service] Attempting keyless AI generation via Pollinations.ai...');
+    const response = await fetch('https://text.pollinations.ai/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: `Campaign brief: "${prompt}"` }
+        ]
+      }),
+      signal: AbortSignal.timeout(12000)
+    });
 
-  // 1. Sandbox Mode: Free, keyless AI via Pollinations.ai
-  if (IS_MOCK_MODE) {
-    console.log(`[OpenAI Service] Sandbox Mode: Enqueuing free text generation via Pollinations.ai...`);
-    try {
-      const response = await fetch('https://text.pollinations.ai/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: `Campaign brief: "${prompt}"` }
-          ]
-        }),
-        signal: AbortSignal.timeout(5000)
-      });
-
-      if (!response.ok) {
-        throw new Error(`Pollinations.ai responded with HTTP ${response.status}`);
-      }
-
+    if (response.ok) {
       const text = await response.text();
       let cleanedText = text.trim();
-      
-      // Remove any markdown fencing that AI might return
       if (cleanedText.startsWith('```json')) {
         cleanedText = cleanedText.substring(7, cleanedText.length - 3).trim();
       } else if (cleanedText.startsWith('```')) {
         cleanedText = cleanedText.substring(3, cleanedText.length - 3).trim();
       }
-
       return JSON.parse(cleanedText);
-    } catch (error) {
-      console.warn('[OpenAI Service] Keyless AI failed, falling back to static templates:', error.message);
-      
-      // Local fallback templates
-      const category = detectCategory(prompt);
-      if (CURATED_MOCK_TEXTS[category]) {
-        return CURATED_MOCK_TEXTS[category];
-      }
-
-      const title = prompt.length > 30 ? prompt.substring(0, 30) + '...' : prompt;
-      return {
-        blogPost: `# Launching: ${title}\n\nWe are absolutely thrilled to announce the official release of our latest campaign: **${prompt}**. Our team has spent months researching, testing, and refining this project to meet the highest standards of quality.\n\n### Key Benefits\n- **Optimized Performance**: Engineered to integrate seamlessly.\n- **Modern Aesthetics**: A visual delight built with premium materials.\n- **Customer-First Design**: Tailored around authentic customer feedback.`,
-        tweets: [
-          `✨ The wait is finally over! Introducing our latest launch inspired by: "${prompt}". Dive into the details on our blog today! #BrandLaunch #Innovation`,
-          `Designed for maximum impact and crafted with our users in mind. See how we're changing the game. 🚀 #NextGen #ProductRelease`,
-          `Curious about what makes our new project stand out? Check out the full breakdown and see how to get early access. #Excellence #NewRelease`
-        ],
-        seo: {
-          title: `${title} | Innovative Brand Solution`,
-          description: `Explore the launch of our new project: ${prompt}. Discover key benefits and how to get started.`,
-          keywords: ["new launch", "product campaign", "brand innovation"]
-        }
-      };
     }
+  } catch (err) {
+    console.warn('[OpenAI Service] Pollinations.ai text generation failed or timed out:', err.message);
   }
 
-  // 2. Real API Mode: Google Gemini (Free tier) or OpenAI
+  // Dynamic curated fallback template
+  console.log('[OpenAI Service] Using curated dynamic fallback campaign text...');
+  const category = detectCategory(prompt);
+  if (CURATED_MOCK_TEXTS[category]) {
+    return CURATED_MOCK_TEXTS[category];
+  }
+
+  const title = prompt.length > 35 ? prompt.substring(0, 35) + '...' : prompt;
+  return {
+    blogPost: `# Launching: ${title}\n\nWe are excited to introduce our newest campaign initiative: **${prompt}**. Engineered with a "${tone}" tone, this project represents our commitment to innovation and customer excellence.\n\n### Key Highlights & Features\n- **Targeted Impact**: Specifically designed around user needs and market demand.\n- **Quality Engineering**: Built with modern standards for exceptional performance.\n- **Seamless Integration**: Solves key pain points with a streamlined experience.\n\n### Why Choose This Launch?\nOur team has crafted every detail of **${prompt}** to deliver measurable value and an unmatched user experience. Get ready to elevate your results.`,
+    tweets: [
+      `🚀 The wait is over! Announcing our official launch inspired by: "${prompt}". Learn more on our blog today! #LaunchDay #Innovation`,
+      `Designed with precision and built for impact. Discover how "${prompt}" is changing the game. 💡 #ProductUpdate #NextGen`,
+      `Ready to experience the future? Check out the full breakdown of our new project now! #BrandExcellence #NewRelease`
+    ],
+    seo: {
+      title: `${title} | Campaign Launch`,
+      description: `Discover our latest campaign for ${prompt}. Explore key features, insights, and how to get started today.`,
+      keywords: ["product launch", "campaign brief", "innovation", "brand update"]
+    }
+  };
+}
+
+/**
+ * Generate Campaign copy text with graceful fallback pipeline.
+ */
+export async function generateCampaignText(prompt, tone = 'Professional') {
+  const systemPrompt = SYSTEM_PROMPT_TEMPLATE(tone);
+
+  // 1. Sandbox Mode: Free keyless AI generation
+  if (IS_MOCK_MODE) {
+    return await generateFallbackText(prompt, tone);
+  }
+
+  // 2. Real API Mode: Try primary model
   try {
     const completion = await openaiClient.chat.completions.create({
       model: textModel,
@@ -170,8 +174,29 @@ export async function generateCampaignText(prompt, tone = 'Professional') {
     const content = JSON.parse(completion.choices[0].message.content);
     return content;
   } catch (error) {
-    console.error(`[OpenAI Service] API Content Generation (${textModel}) failed:`, error);
-    throw new Error(`AI text generation failed: ${error.message}`);
+    console.error(`[OpenAI Service] Primary API Content Generation (${textModel}) failed:`, error.message);
+
+    // If Gemini model 2.0 failed, retry with secondary Gemini model
+    if (GEMINI_API_KEY && textModel !== 'gemini-1.5-flash') {
+      try {
+        console.log('[OpenAI Service] Retrying with secondary Gemini model: gemini-1.5-flash...');
+        const completion = await openaiClient.chat.completions.create({
+          model: 'gemini-1.5-flash',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: `Campaign brief: "${prompt}"` }
+          ],
+          response_format: { type: 'json_object' }
+        });
+        return JSON.parse(completion.choices[0].message.content);
+      } catch (retryError) {
+        console.error('[OpenAI Service] Secondary Gemini model attempt failed:', retryError.message);
+      }
+    }
+
+    // Ultimate Graceful Fallback: Never fail, fallback to keyless generator / template
+    console.log('[OpenAI Service] Executing fallback generation pipeline...');
+    return await generateFallbackText(prompt, tone);
   }
 }
 
@@ -181,20 +206,14 @@ export async function generateCampaignText(prompt, tone = 'Professional') {
 export async function generateCampaignImage(prompt, index) {
   const imagePrompt = `A premium, professionally-shot commercial promotional photograph for: "${prompt}". Clean studio product lighting, modern product layout, extremely detailed graphic, 4k. Image #${index + 1}`;
 
-  // 1. If using Gemini or Mock Mode, we leverage Pollinations.ai free keyless image generator.
-  // This saves cost and provides instant, gorgeous dynamic AI images without keys.
   if (IS_MOCK_MODE || GEMINI_API_KEY) {
     console.log(`[OpenAI Service] Generating free image #${index + 1} via Pollinations.ai...`);
-    // We add a random seed to make the two images distinct
     const seed = Math.floor(Math.random() * 1000000) + index;
     const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(imagePrompt)}?width=1024&height=1024&nologo=true&private=true&seed=${seed}`;
-    
-    // Simulate a tiny network latency so progress looks organic
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
     return url;
   }
 
-  // 2. OpenAI API Mode (DALL-E 3)
   try {
     const response = await openaiClient.images.generate({
       model: 'dall-e-3',
@@ -207,8 +226,6 @@ export async function generateCampaignImage(prompt, index) {
     return response.data[0].url;
   } catch (error) {
     console.error(`[OpenAI Service] DALL-E 3 Generation failed:`, error);
-    
-    // Unsplash absolute fallback
     const category = detectCategory(prompt);
     const images = CURATED_MOCK_IMAGES[category] || CURATED_MOCK_IMAGES.default;
     return images[index % images.length];

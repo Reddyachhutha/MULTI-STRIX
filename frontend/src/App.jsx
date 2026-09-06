@@ -1,6 +1,64 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+
+function MarkdownView({ content }) {
+  if (!content) return null;
+
+  const lines = content.split('\n');
+  const elements = [];
+  let listItems = [];
+
+  const flushList = (keyPrefix) => {
+    if (listItems.length > 0) {
+      elements.push(
+        <ul key={`ul-${keyPrefix}`} style={{ paddingLeft: '1.25rem', marginBottom: '1rem', color: '#cbd5e1' }}>
+          {listItems.map((item, idx) => (
+            <li key={idx} style={{ marginBottom: '0.4rem', lineHeight: '1.6' }}>{formatInline(item)}</li>
+          ))}
+        </ul>
+      );
+      listItems = [];
+    }
+  };
+
+  const formatInline = (text) => {
+    const parts = text.split(/(\*\*.*?\*\*|\*.*?\*)/g);
+    return parts.map((part, i) => {
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        return <strong key={i} style={{ color: '#f8fafc' }}>{part.slice(2, -2)}</strong>;
+      }
+      if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+        return <em key={i}>{part.slice(1, -1)}</em>;
+      }
+      return part;
+    });
+  };
+
+  lines.forEach((line, index) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('# ')) {
+      flushList(index);
+      elements.push(<h1 key={index} style={{ color: '#fff', marginTop: '1.25rem', marginBottom: '0.75rem', fontSize: '1.75rem' }}>{formatInline(trimmed.slice(2))}</h1>);
+    } else if (trimmed.startsWith('## ')) {
+      flushList(index);
+      elements.push(<h2 key={index} style={{ color: '#fff', marginTop: '1.25rem', marginBottom: '0.75rem', fontSize: '1.4rem' }}>{formatInline(trimmed.slice(3))}</h2>);
+    } else if (trimmed.startsWith('### ')) {
+      flushList(index);
+      elements.push(<h3 key={index} style={{ color: '#fff', marginTop: '1.25rem', marginBottom: '0.75rem', fontSize: '1.15rem' }}>{formatInline(trimmed.slice(4))}</h3>);
+    } else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+      listItems.push(trimmed.slice(2));
+    } else if (trimmed === '') {
+      flushList(index);
+    } else {
+      flushList(index);
+      elements.push(<p key={index} style={{ marginBottom: '0.75rem', lineHeight: '1.7', color: '#cbd5e1' }}>{formatInline(trimmed)}</p>);
+    }
+  });
+
+  flushList('end');
+  return <div className="rendered-markdown">{elements}</div>;
+}
 
 export default function App() {
   const [prompt, setPrompt] = useState('');
@@ -32,12 +90,14 @@ export default function App() {
     }
   }, []);
 
-  // Save history to localStorage
-  const saveToHistory = (newCampaign) => {
-    const updated = [newCampaign, ...campaignHistory.filter(h => h.id !== newCampaign.id)].slice(0, 10);
-    setCampaignHistory(updated);
-    localStorage.setItem('campaign_history', JSON.stringify(updated));
-  };
+  // Save history to localStorage using functional updater
+  const saveToHistory = useCallback((newCampaign) => {
+    setCampaignHistory((prev) => {
+      const updated = [newCampaign, ...prev.filter((h) => h.id !== newCampaign.id)].slice(0, 10);
+      localStorage.setItem('campaign_history', JSON.stringify(updated));
+      return updated;
+    });
+  }, []);
 
   // Poll for campaign status
   useEffect(() => {
@@ -105,7 +165,7 @@ export default function App() {
     }, 1500);
 
     return () => clearInterval(pollInterval);
-  }, [currentTaskId, campaignHistory]);
+  }, [currentTaskId, saveToHistory]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -341,7 +401,7 @@ export default function App() {
                     </button>
                   </div>
                   <div className="blog-content">
-                    {campaignResult.blogPost}
+                    <MarkdownView content={campaignResult.blogPost} />
                   </div>
                 </div>
               )}
@@ -362,7 +422,9 @@ export default function App() {
                         </div>
                         <p className="tweet-body">{tweet}</p>
                         <div className="tweet-footer">
-                          <span className="tweet-char-count">{tweet.length} / 280 chars</span>
+                          <span className="tweet-char-count" style={{ color: tweet.length > 280 ? '#ef4444' : 'var(--text-muted)' }}>
+                            {tweet.length} / 280 chars {tweet.length > 280 ? '(Exceeds limit)' : ''}
+                          </span>
                           <button
                             className="copy-btn"
                             onClick={() => copyToClipboard(tweet, `tweet-${i}`)}
@@ -419,7 +481,15 @@ export default function App() {
                   <div className="images-grid">
                     {campaignResult.images.map((url, i) => (
                       <div key={i} className="image-card">
-                        <img src={url} alt={`Campaign Promotion #${i + 1}`} loading="lazy" />
+                        <img 
+                          src={url} 
+                          alt={`Campaign Promotion #${i + 1}`} 
+                          loading="lazy" 
+                          onError={(e) => {
+                            e.target.onerror = null;
+                            e.target.src = 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?q=80&w=600&auto=format&fit=crop';
+                          }}
+                        />
                         <div className="image-overlay">
                           <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Promo Graphic #{i + 1}</span>
                           <a

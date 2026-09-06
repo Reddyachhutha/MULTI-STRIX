@@ -111,7 +111,8 @@ export async function generateCampaignText(prompt, tone = 'Professional') {
             { role: 'system', content: systemPrompt },
             { role: 'user', content: `Campaign brief: "${prompt}"` }
           ]
-        })
+        }),
+        signal: AbortSignal.timeout(5000)
       });
 
       if (!response.ok) {

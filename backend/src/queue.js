@@ -11,6 +11,10 @@ export const redisConnection = REDIS_URL
       maxRetriesPerRequest: null
     });
 
+redisConnection.on('error', (err) => {
+  console.error('[Redis] Connection Error:', err.message);
+});
+
 export const campaignQueue = new Queue('campaign-queue', {
   connection: redisConnection,
 });
